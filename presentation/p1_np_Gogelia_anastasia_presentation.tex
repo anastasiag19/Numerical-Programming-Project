@@ -1,0 +1,157 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,booktabs,graphicx}
+\usetheme{default}\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{\hfill\insertframenumber/8\hspace{1em}\vspace{3pt}}
+\setbeamerfont{frametitle}{size=\large}
+\title{Reconstruction and Classification of Fencing Lunge Motions}
+\subtitle{Lagrange interpolation, finite differences and k-means under noise}
+\author{Anastasia Gogelia}\institute{KIU --- Numerical Programming, Project 1, Fall 2026}
+\date{}
+\begin{document}
+
+\begin{frame}{Problem: measuring a lunge from video}
+\small
+\begin{columns}[T]
+\column{0.55\textwidth}
+\textbf{Lunge}: fencing's basic attack, a few tenths of a second.\\[2pt]
+Video + pose estimation of one point (weapon hand) gives
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textbf{few} samples (10--20 frames at 30 fps)
+\item \textbf{noisy} positions
+\item \textbf{missing} frames
+\end{itemize}
+Speed and acceleration characterise an attack, but \textbf{differentiation amplifies noise}.\\[4pt]
+\textbf{Questions}
+\begin{enumerate}\setlength\itemsep{1pt}
+\item Which reconstruction + differentiation recovers $x,v,a$ best (vs.\ exact reference)?
+\item Can k-means on derivative features separate simple lunge / advance-lunge / fl\`eche?
+\item How sensitive is this to noise, frame rate, precision?
+\end{enumerate}
+\column{0.43\textwidth}
+\includegraphics[width=\linewidth]{../results/fig_model.png}\\
+{\scriptsize Exact model: position, velocity, acceleration of the three lunge types.}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Model and data (synthetic, reference known exactly)}
+\small
+Minimum-jerk move: $x=A(10\tau^3-15\tau^4+6\tau^5)$, $\tau=\frac{t-t_0}{T}$ --- exact $v$, $a$.
+\begin{itemize}\setlength\itemsep{2pt}
+\item simple: $0.90$\,m / $0.40$\,s \quad advance: step $0.25$\,m + lunge \quad fl\`eche: $1.60$\,m / $0.55$\,s
+\item random onset, $\pm8\%$ log-normal variation of durations and amplitudes
+\item ``video'': sample at 30 fps, add Gaussian noise $\sigma$ (nominal $0.01$\,m), drop 5\% of frames
+\item 90 lunges, fixed seeds; \textbf{error = estimate $-$ exact solution}
+\end{itemize}
+\textbf{Honest caveat}: parameters are modelling assumptions, not measured fencers; no real video analysed.
+\end{frame}
+
+\begin{frame}{Pipeline and NP concepts}
+\small
+\textbf{frames} $\to$ \textbf{reconstruct} (dense grid, $h=1/240$\,s) $\to$ \textbf{finite differences} $\to$ \textbf{features} $\to$ \textbf{k-means}\\[4pt]
+\begin{columns}[T]
+\column{0.5\textwidth}
+\textbf{Reconstruction}
+\begin{itemize}\setlength\itemsep{1pt}
+\item Lagrange, all frames (barycentric)
+\item Lagrange, 12 frames near Chebyshev nodes
+\item piecewise cubic Lagrange
+\item baselines: cubic spline, least-squares poly (deg 12)
+\end{itemize}
+\textbf{Features}: extension, peak $v$, peak $a$, duration, time to peak $v$; z-scored; k-means$++$, $k=3$.
+\column{0.48\textwidth}
+\textbf{Course algorithms}: interpolation, clustering\\
+\textbf{Supporting concepts}
+\begin{itemize}\setlength\itemsep{1pt}
+\item numerical differentiation (3 stencils)
+\item norms: RMSE, $\infty$-norm, least squares, k-means distance
+\item approximation: Chebyshev nodes, LSQ fit
+\item floating point: conditioning, round-off, float32/64
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Finite differences: truncation vs round-off}
+\small
+\begin{columns}[T]
+\column{0.62\textwidth}
+\includegraphics[width=\linewidth]{../results/fig_step_size.png}
+\column{0.36\textwidth}
+\begin{itemize}\setlength\itemsep{3pt}
+\item observed orders $0.93/2.01/3.69$ (v), $1.98/3.95$ (a)
+\item V-shape: truncation $\downarrow$ with $h$, round-off $\uparrow$
+\item high-order stencils: smaller minimum, larger best $h$
+\item float32: minima $10^3$--$10^6\times$ larger
+\item at $h=1/240$\,s truncation dominates: float32 $\approx$ float64 in the pipeline
+\end{itemize}
+\end{columns}
+{\scriptsize Test function: smooth $\tanh$ S-curve (the piecewise-quintic model would make 4th-order stencils exact).}
+\end{frame}
+
+\begin{frame}{Reconstruction error vs the exact solution}
+\scriptsize
+\begin{columns}[T]
+\column{0.5\textwidth}
+\includegraphics[width=\linewidth]{../results/fig_reconstruction.png}
+\column{0.5\textwidth}
+\renewcommand{\arraystretch}{0.95}
+\resizebox{\linewidth}{!}{\input{../results/table_errors.tex}}\\[2pt]
+Median RMSE, 450 lunges per setting.
+\end{columns}
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textbf{Lagrange on all frames diverges even for exact data} (Runge; $6.6\cdot10^{5}$\,m, same as SciPy)
+\item clean data: piecewise cubic / spline best ($v\approx0.005$--$0.01$\,m/s)
+\item $\sigma=0.01$\,m: interpolants copy the noise, $a$-error $32$--$41$\,m/s$^2$ $\approx$ peak $a$
+\item least squares: bias floor but best $v,a$ for $\sigma\gtrsim0.005$\,m
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Classification with k-means}
+\scriptsize
+\begin{columns}[T]
+\column{0.5\textwidth}
+\includegraphics[width=\linewidth]{../results/fig_clusters.png}\\[2pt]
+\resizebox{\linewidth}{!}{\input{../results/table_ari.tex}}\\
+ARI mean (std), 5 repetitions.
+\column{0.48\textwidth}
+\begin{itemize}\setlength\itemsep{3pt}
+\item stable reconstructions: ARI $\ge0.96$ up to $\sigma=0.01$\,m; $0.80$--$0.93$ at $0.02$\,m
+\item Lagrange on all frames: ARI $\approx0$ (chance): errors propagate $x\to v\to$ features $\to$ clusters
+\item F-ratios: time to peak $v$ 695, duration 495, extension 282, peak $v$ 115, \textbf{peak $a$ 11}
+\item the noisiest quantity (peak $a$) is the least informative
+\item classes are well separated by construction: the informative part is the degradation
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Frame rate, precision, takeaways}
+\scriptsize
+\begin{columns}[T]
+\column{0.58\textwidth}
+\includegraphics[width=\linewidth]{../results/fig_fps.png}
+\column{0.4\textwidth}
+\begin{itemize}\setlength\itemsep{2pt}
+\item interpolants get \textbf{worse} with more frames: $a$-RMSE $10\to221$ m/s$^2$ (15$\to$120 fps), noise$/\Delta t^2$
+\item Chebyshev-Lagrange / LSQ: $\le13$ parameters, nearly fps-independent
+\item float32 vs float64: no visible change at $h=1/240$\,s
+\end{itemize}
+\end{columns}
+\vspace{2pt}
+\textbf{Takeaways}: interpolate clean data, approximate noisy data; never use equispaced global Lagrange.\\
+\textbf{Limitations}: synthetic data, assumed parameters, i.i.d.\ Gaussian noise, one point, parameters not tuned.
+\end{frame}
+
+\begin{frame}{AI Usage and Transparency}
+\scriptsize
+\textbf{Tool}: Claude (Anthropic), chat assistant.\\[3pt]
+\textbf{AI-assisted}: topic feedback and risks; minimum-jerk model and experiment plan; first versions of the Python code (model, data generator, barycentric Lagrange, stencils, k-means, ARI, experiments, figures); \LaTeX{} report and these slides.\\[3pt]
+\textbf{How I reviewed and validated}
+\begin{itemize}\setlength\itemsep{1pt}
+\item analytic $v,a$ vs fine numerical derivatives; own Lagrange vs SciPy; stencil orders vs theory; determinism check (\texttt{results/verification.txt})
+\item every number in report and slides comes from generated tables/CSVs; full run $\approx15$\,s
+\end{itemize}
+\textbf{Corrections after review}: first step-size study used a piecewise-quintic model on which 4th-order stencils are exact $\to$ replaced by a $\tanh$ S-curve; expectation that float32 would hurt at $h=1/240$\,s was falsified by experiment; peak velocity alone cannot separate simple and advance lunges.\\[3pt]
+\textbf{Limitations and risks}: AI can produce wrong equations, error bounds or norm interpretations $\to$ all formulas re-derived or numerically verified; synthetic parameters marked as assumptions; a pose-estimation model, if used later, must also be declared.
+\end{frame}
+\end{document}

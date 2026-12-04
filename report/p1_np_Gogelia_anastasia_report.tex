@@ -1,0 +1,109 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs,float,caption,url}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\setlength{\parskip}{3pt}\setlength{\parindent}{0pt}
+\setlength{\abovecaptionskip}{3pt}
+\newcommand{\RMSE}{\mathrm{RMSE}}
+\title{\vspace{-1.2em}\textbf{Reconstruction and Classification of Fencing Lunge Motions from Noisy Pose Data}\\[2pt]
+\large Lagrange Interpolation, Finite Differences and K-Means Clustering\\[2pt]
+\normalsize Numerical Programming (NP), Project 1, Fall 2026 --- Anastasia Gogelia, KIU}
+\author{}\date{}
+\begin{document}
+\maketitle\vspace{-2.2em}
+
+\section{Problem and motivation}
+The lunge is the basic attacking action in fencing and lasts a few tenths of a second. To measure it objectively one can film it and track one point (e.g.\ the weapon hand) with a pose estimator. This yields \emph{few} samples (about 10--20 frames per lunge at 30\,fps), \emph{noisy} positions, and \emph{missing} frames. Position alone says little about an attack; \emph{velocity and acceleration} characterise it, but they must be computed numerically from the samples, and numerical differentiation amplifies noise.
+
+\textbf{Questions.} (Q1) Which reconstruction and differentiation choices recover position, velocity and acceleration most accurately, measured against an exact reference? (Q2) Can k-means on derivative-based features separate three lunge types (simple lunge, advance-lunge, fl\`eche)? (Q3) How do the answers change under perturbations of the noise level, the frame rate and the floating-point precision?
+
+\textbf{Scope.} This is a numerical/measurement study on \emph{synthetic} trajectories with known analytic solutions. It makes no claim about what makes a lunge good, and the synthetic parameters are modelling assumptions, not measurements of real fencers (see Sec.~6).
+
+\section{Model and data}
+We track the horizontal displacement $x(t)$ of one point. A move of amplitude $A$ and duration $T$ starting at $t_0$ is modelled by the \emph{minimum-jerk} profile
+\begin{equation}
+x(t)=A\,(10\tau^3-15\tau^4+6\tau^5),\quad \tau=\tfrac{t-t_0}{T}\in[0,1],
+\end{equation}
+whose velocity and acceleration are known exactly: $v=\tfrac{A}{T}(30\tau^2-60\tau^3+30\tau^4)$, $a=\tfrac{A}{T^2}(60\tau-180\tau^2+120\tau^3)$. Each piece starts and ends at rest, so concatenated pieces are $C^2$ (the third derivative jumps). Nominal lunge types: \emph{simple} (one move, $0.90$\,m in $0.40$\,s); \emph{advance} (a step of $0.25$\,m in $0.30$\,s, a $0.05$\,s pause, then the simple lunge); \emph{fl\`eche} (one move, $1.60$\,m in $0.55$\,s). Every lunge draws a random onset $t_0\in[0.10,0.25]$\,s and log-normal factors ($\sigma_{\log}=0.08$) on all durations and amplitudes.
+
+\textbf{Video-like data.} The exact curve is sampled at the frame times $k/\mathrm{fps}$ over a window of $1.4$\,s, Gaussian noise (std $\sigma$, nominal $0.01$\,m) is added and $5\%$ of the frames are dropped (first and last kept). The default data set has $3\times30=90$ lunges at 30\,fps; all random draws use fixed seeds derived from one master seed. Because $x,v,a$ are known exactly at any $t$, every error below is measured against the exact solution.
+
+\section{NP concepts used and why}
+\textbf{Course algorithms:} interpolation (Lagrange, with cubic-spline baseline) rebuilds a continuous trajectory; clustering (k-means) classifies lunges. \textbf{Supporting concepts:} (i) \emph{numerical differentiation}: velocity and acceleration from finite differences, with truncation/round-off trade-off; (ii) \emph{norms}: discrete $2$- and $\infty$-norm errors, the $2$-norm in least squares and in the k-means distance, feature standardisation; (iii) \emph{approximation of data}: Chebyshev nodes and a least-squares polynomial fit, which smooth rather than interpolate noise; (iv) \emph{floating-point arithmetic and stability}: conditioning of global interpolation, round-off in stencils, float32 vs float64.
+
+\section{Methods}
+\textbf{Reconstruction} (observed frames $\to$ curve on a dense grid of step $h=1/240$\,s). \emph{L-all}: one Lagrange polynomial through all observed frames (degree $\approx40$), evaluated in the second barycentric form \cite{berrut}. \emph{L-Cheb}: degree-11 Lagrange polynomial through the $m=12$ observed frames nearest to the Chebyshev nodes $\tfrac{W}{2}\bigl(1+\cos\tfrac{(2k+1)\pi}{2m}\bigr)$ of the window $W$ (frames cannot be placed freely, so each node is matched to a distinct nearest frame by an assignment). \emph{L-pw3}: piecewise cubic Lagrange through the four nearest frames of each interval (continuous, slope jumps at frames). Baselines: \emph{spline} (cubic spline interpolation) and \emph{LSQ-12} (least-squares polynomial of degree 12 in a Chebyshev basis, minimising $\|\mathbf{r}\|_2$). The values $m=12$ and degree $12$ were fixed in advance and not tuned.
+
+\textbf{Differentiation.} On the uniform grid we use forward $\tfrac{y_{i+1}-y_i}{h}$ ($O(h)$), central $\tfrac{y_{i+1}-y_{i-1}}{2h}$ ($O(h^2)$), five-point central $\tfrac{-y_{i+2}+8y_{i+1}-8y_{i-1}+y_{i-2}}{12h}$ ($O(h^4)$), and for $a$ the three- and five-point second-derivative stencils. The pipeline uses the central $O(h^2)$ stencils; the step-size study compares all of them.
+
+\textbf{Features and clustering.} From each reconstructed $(x,v,a)$: extension, peak velocity, peak acceleration, duration (time from $5\%$ to $95\%$ of the extension) and time from start to peak velocity. Features are z-scored; k-means ($k=3$, Euclidean distance, k-means++ seeding, 10 restarts, fixed seed) is run on all 90 lunges. True types are used \emph{only} for evaluation: adjusted Rand index (ARI, $1$ = perfect, $\approx0$ = chance) and accuracy after optimal cluster--class matching.
+
+\textbf{Error and sensitivity design.} For a reconstruction $\hat u$ and exact $u$ on the grid (two points trimmed at each end) we report $\RMSE=\|\hat u-u\|_2/\sqrt N$ and $\|\hat u-u\|_\infty$, as the median over lunges (robust to divergent cases). Perturbations: noise $\sigma\in\{0,0.002,0.005,0.01,0.02\}$\,m; frame rate $\in\{15,20,30,60,120\}$ fps ($\sigma=0.005$\,m); precision float32 vs float64; step size $h$ from $10^{-9}$ to $10^{-1}$\,s. Each setting uses 5 independent repetitions (5$\times$90 lunges). Sanity checks of the code are in \texttt{results/verification.txt}.
+
+\section{Results}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{../results/fig_reconstruction.png}
+\caption{One noisy simple lunge ($\sigma=0.01$\,m): reconstructed position and finite-difference velocity/acceleration for the five methods vs the exact curve. L-all oscillates wildly (Runge phenomenon).}\label{fig:rec}
+\end{figure}
+
+\textbf{5.1 Finite-difference step size.} On a smooth S-curve with exact derivatives, the error of every stencil follows the classic V shape (Fig.~\ref{fig:h}): truncation error falls with $h$ at the observed orders $0.93/2.01/3.69$ ($v$: forward, central-2, central-4) and $1.98/3.95$ ($a$: central-2, central-4), then round-off error $\sim\varepsilon|x|/h^{k}$ takes over. Higher-order stencils reach smaller minima at larger $h$ (Table~\ref{tab:h}); in float32 the minima are $10^{3}$--$10^{6}$ times larger and sit at larger $h$. At the pipeline step $h=1/240$\,s the error is truncation-dominated, so float32 and float64 coincide there. (This study uses a $\tanh$ S-curve, because the piecewise-quintic lunge model would hide the truncation error of 4th-order stencils: they are exact on it.)
+\begin{figure}[H]\centering
+\includegraphics[width=0.93\linewidth]{../results/fig_step_size.png}
+\caption{Absolute derivative error vs step size $h$ (solid: float64, dashed: float32).}\label{fig:h}
+\end{figure}
+\begin{table}[H]\centering\small
+\caption{Best step size and minimum error per stencil (S-curve test function).}\label{tab:h}
+\input{../results/table_step_size.tex}
+\end{table}
+
+\textbf{5.2 Reconstruction and derivative error vs noise.} Table~\ref{tab:err} and Fig.~\ref{fig:noise} give median errors against the exact solution. (a) \emph{L-all diverges even for exact data} (median position RMSE $2.6\times10^{4}$\,m at $\sigma=0$, where frames are only dropped): equispaced nodes make the Lebesgue constant grow roughly like $2^n$ and the target is only $C^2$. Our code agrees with SciPy's barycentric interpolator (both $6.6\times10^{5}$\,m on a lunge with no dropped frame; $2.8\times10^{-5}$ vs $3.0\times10^{-5}$\,m difference on an analytic test function, i.e.\ rounding), so this is the method, not a bug. (b) Choosing 12 frames near Chebyshev nodes removes the divergence, but its bias ($12.6$\,mm at $\sigma=0$) is large because it discards most frames. (c) For clean data L-pw3 and the spline are best by far (position $0.06$--$0.14$\,mm, $v$ $\approx0.005$--$0.01$\,m/s), but they \emph{interpolate the noise}: at $\sigma=0.01$\,m their acceleration RMSE ($41$ and $32$\,m/s$^2$) is as large as the peak acceleration itself ($\approx25$--$36$\,m/s$^2$). (d) LSQ-12 has a bias floor ($6.5$\,mm at $\sigma=0$) but is least sensitive to noise: at $\sigma=0.01$\,m it has the smallest velocity ($0.21$\,m/s) and acceleration ($12.7$\,m/s$^2$) errors. In our data the crossover between interpolation and approximation lies near $\sigma\approx0.005$\,m.
+\begin{table}[H]\centering\footnotesize
+\caption{Median RMSE against the exact solution (5$\times$90 lunges, 30\,fps). Left: no noise (5\% dropped frames only); right: $\sigma=0.01$\,m.}\label{tab:err}
+\input{../results/table_errors.tex}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{../results/fig_noise_error.png}
+\caption{Median RMSE vs noise $\sigma$ (log--log). L-all is omitted: its errors exceed $10^{6}$ everywhere.}\label{fig:noise}
+\end{figure}
+
+\textbf{5.3 Classification.} Table~\ref{tab:ari} shows ARI vs noise. Methods that do not diverge reach ARI $\ge0.96$ up to $\sigma=0.01$\,m; at $\sigma=0.02$\,m quality drops to $0.80$ (L-Cheb), $0.86$--$0.87$ (spline, L-pw3) and $0.93$ (LSQ-12). L-all gives ARI $\approx0$ (chance) at every $\sigma$, i.e.\ reconstruction error propagates through the derivatives and features into the clusters. Which features carry the separation (F-ratio, between/within variance, $\sigma=0.01$\,m, L-Cheb features): time to peak velocity $695$, duration $495$, extension $282$, peak velocity $115$, peak acceleration $11.4$. The most noise-sensitive quantity, peak acceleration, is the least informative.
+\begin{table}[H]\centering\footnotesize
+\caption{ARI mean (std) over 5 repetitions vs noise level $\sigma$ [m].}\label{tab:ari}
+\input{../results/table_ari.tex}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{../results/fig_clusters.png}
+\caption{Feature space of the 90 lunges ($\sigma=0.01$\,m, L-Cheb features), coloured by true type.}\label{fig:cl}
+\end{figure}
+
+\textbf{5.4 Frame rate.} The interpolating methods get \emph{worse} with more frames (Fig.~\ref{fig:fps}, $\sigma=0.005$\,m): for L-pw3 the acceleration RMSE grows from $10$ to $221$\,m/s$^2$ between 15 and 120 fps, because differences of noisy samples divide by $\Delta t^2$. L-Cheb and LSQ-12 use at most 13 parameters and are almost independent of the frame rate (acceleration RMSE $\approx12$--$14$\,m/s$^2$ from 30 fps up). At 15 fps LSQ-12 classification degrades (ARI $0.72\pm0.17$): about 20 frames are too few for degree 12.
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{../results/fig_fps.png}
+\caption{Sensitivity to the frame rate ($\sigma=0.005$\,m).}\label{fig:fps}
+\end{figure}
+
+\textbf{5.5 Floating-point precision.} Running L-pw3 and the stencils in float32 instead of float64 changes nothing visible (Table~\ref{tab:prec}), consistent with 5.1: at $h=1/240$\,s the round-off estimate $\varepsilon_{32}|x|/h^2\approx7\cdot10^{-3}$\,m/s$^2$ is negligible. It would matter for much finer grids: for $a$ with the central-2 stencil, float32 error is $0.6$ vs $7\cdot10^{-5}$ (float64) at $h=10^{-4}$\,s.
+\begin{table}[H]\centering\footnotesize
+\caption{Float32 vs float64 (L-pw3, median RMSE and mean ARI).}\label{tab:prec}
+\input{../results/table_precision.tex}
+\end{table}
+
+\section{Discussion and limitations}
+\textbf{Takeaways.} Interpolation is the right tool for clean data and the wrong one for noisy data when derivatives are needed; global equispaced Lagrange should not be used at all; low-dimensional approximation (Chebyshev-frame Lagrange, least squares) trades a bias floor for robustness. \textbf{Limitations.} (1) All results are on synthetic lunges generated from assumed parameters; no real recordings were analysed, so the conclusions concern the numerical pipeline, not real fencers. (2) The three classes are well separated by construction (extension $0.9/1.15/1.6$\,m), so high ARI at low noise is expected; the informative part is how it degrades. (3) Noise is i.i.d.\ Gaussian; real pose-estimation errors are correlated and may be larger on fast frames. (4) One tracked point, one dimension. (5) $m$, polynomial degree and $h$ were fixed, not tuned; the Chebyshev-frame selection only approximates Chebyshev nodes. (6) Medians over 450 lunges per setting; repetitions use different seeds but the same model.
+
+\section{AI Usage and Transparency}
+\textbf{Tools.} Claude (Anthropic) was used as a chat assistant. \textbf{AI-assisted tasks:} feedback on the project topic and risks (Runge phenomenon, need for a reference solution); proposed the minimum-jerk model and the experiment plan; generated a first version of the Python code (model, data generator, barycentric Lagrange, finite-difference stencils, k-means, ARI, experiment scripts, figures) and of this \LaTeX{} report and the slides. \textbf{Review and validation:} the analytic velocity/acceleration were checked against fine numerical derivatives; the barycentric Lagrange code was compared with SciPy; observed stencil convergence orders were checked against theory; data generation was confirmed deterministic (\texttt{results/verification.txt}); all numbers in the text were taken from the generated tables and CSV files; the code runs end-to-end in about 15\,s. \textbf{Corrections made after review:} the first step-size study used the piecewise-quintic lunge model, on which the 4th-order second-derivative stencil is exactly zero-error, giving a misleading optimum; it was replaced by a smooth $\tanh$ S-curve. An initial expectation that float32 would visibly degrade accelerations at $h=1/240$\,s was falsified by experiment 5.5. Early model parameters gave nearly equal peak velocities for simple and advance lunges, so peak velocity alone cannot separate them (confirmed by the F-ratios). \textbf{Limitations and risks:} AI-generated code and explanations can contain wrong equations, error bounds or norm interpretations; therefore every stencil and formula above was re-derived or numerically verified, and the synthetic parameters are explicitly marked as assumptions. The pose-estimation tool, if used on real video in future work, is itself an AI model and would have to be declared.
+
+\section{Conclusion}
+Reconstructing fencing lunges from sparse, noisy frames is dominated by how errors are amplified by differentiation: global equispaced Lagrange interpolation is unusable, local interpolation is best for clean data but amplifies noise, and low-dimensional approximation is more robust above $\sigma\approx0.005$\,m. K-means on timing and extent features separates the three synthetic lunge types (ARI $\ge0.96$ up to $\sigma=0.01$\,m for stable reconstructions) and degrades gracefully, while float32 precision is irrelevant at the chosen step size.
+
+\medskip\noindent\textbf{Declaration.} I declare that I have read and understand all the material I have submitted, including any supplementary documents.\hfill Anastasia Gogelia, \today
+
+\begin{thebibliography}{9}\small
+\bibitem{berrut} J.-P. Berrut, L.\,N. Trefethen, Barycentric Lagrange interpolation, \emph{SIAM Review} 46(3), 2004.
+\end{thebibliography}
+\end{document}

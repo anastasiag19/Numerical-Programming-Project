@@ -1,0 +1,9 @@
+"""config.py -- all global settings in one place (fixed seeds => deterministic)."""
+SEED = 2026            # master seed; every experiment derives its seeds from this
+FPS = 30               # nominal video frame rate [frames/s]
+WINDOW = 1.4           # length of one analysed window [s]
+N_PER_CLASS = 30       # synthetic lunges per class (3 classes -> 90 lunges)
+SIGMA = 0.01           # nominal pose-estimation noise std [m]
+DROPOUT = 0.05         # fraction of frames lost
+H_GRID = 1.0 / 240.0   # step of the dense grid on which finite differences are taken [s]
+CLASSES = ["simple", "advance", "fleche"]

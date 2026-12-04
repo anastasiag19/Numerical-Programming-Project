@@ -1,0 +1,11 @@
+[a] simple   max|v - dx/dt| = 4.2e-09, max|a - dv/dt| = 8.3e-04
+[a] advance  max|v - dx/dt| = 4.5e-09, max|a - dv/dt| = 7.0e-04
+[a] fleche   max|v - dx/dt| = 2.4e-09, max|a - dv/dt| = 4.7e-04
+[b] sin(3t), 43 equispaced nodes: max|mine - SciPy| = 2.6e-05, max|mine - exact| = 2.8e-05 (rounding x Lebesgue constant)
+[c] d^1/dt^1 forward  : observed order 0.93 (expected 1)
+[c] d^1/dt^1 central2 : observed order 2.01 (expected 2)
+[c] d^1/dt^1 central4 : observed order 3.69 (expected 4)
+[c] d^2/dt^2 central2 : observed order 1.98 (expected 2)
+[c] d^2/dt^2 central4 : observed order 3.95 (expected 4)
+[d] deterministic data generation: True
+[e] exact data, all 43 frames, equispaced Lagrange: max error mine = 6.6e+05 m, SciPy = 6.6e+05 m (Runge phenomenon)
